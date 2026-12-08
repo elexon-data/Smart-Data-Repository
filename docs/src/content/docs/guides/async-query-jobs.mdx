@@ -9,14 +9,14 @@ import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
 An asynchronous query job prepares an export in the background. Instead of keeping the submission request open until all results are ready, the API returns a job identifier and a status URL. Your client checks that URL and downloads the CSV when it is available.
 
-This walkthrough uses the **daily GSP group consumption and generation** export in **tsti**. It follows the published API contract; availability and data in your environment must be confirmed separately. A direct `GET` download also exists for this dataset, but this walkthrough uses the asynchronous `POST` workflow.
+This walkthrough uses the **daily GSP group consumption and generation** export in **tsti**. The PowerShell workflow has been verified against the live API; availability and data in other environments must be confirmed separately. A direct `GET` download also exists for this dataset, but this walkthrough uses the asynchronous `POST` workflow.
 
 ## Before you start
 
 - Obtain a tsti access token using [Authentication](../authentication/). This dataset requires **`SDR.Level2`**, Level 2 access, and MFA; the Level 1 meter-count quickstart does not establish access to this export.
 - Use the same language and runtime as the authentication walkthrough. PowerShell uses `$accessToken`, Python uses `access_token`, and TypeScript and C# use `accessToken`.
 - Keep the same PowerShell or Python session. For TypeScript and C#, append this page's snippets in order after the authentication guide's token-polling snippet, **omitting its Query API snippet**.
-- Choose a date range containing data you can access. The examples use one illustrative day, `2026-11-01`, and cap the export at five records. Dates are inclusive UTC dates. Change them if that date is unavailable; an empty export does not necessarily mean the job failed.
+- Choose a date range containing data you can access. The examples use `2025-03-15`, which returned five CSV records in the live tsti test, and cap the export at five records. Dates are inclusive UTC dates. Test data can change; an empty export does not necessarily mean the job failed.
 - Choose a writable directory. The download is saved as `gsp-daily.csv` without overwriting an existing file.
 
 <Steps>
@@ -38,7 +38,7 @@ This walkthrough uses the **daily GSP group consumption and generation** export 
        return $uri
    }
    $jobHeaders = @{ Authorization = "Bearer $accessToken"; Accept = 'application/json' }
-   $submitUrl = 'https://tsti.sdr.elexon.co.uk/api/query/v1/gsp-group-consumption-and-generation/daily/download?startDate=2026-11-01&endDate=2026-11-01&limit=5'
+   $submitUrl = 'https://tsti.sdr.elexon.co.uk/api/query/v1/gsp-group-consumption-and-generation/daily/download?startDate=2025-03-15&endDate=2025-03-15&limit=5'
    $submission = Invoke-RestMethod -Method Post -Uri $submitUrl -Headers $jobHeaders `
        -StatusCodeVariable submitStatus -MaximumRedirection 0
    if ($submitStatus -ne 202 -or -not $submission.jobId -or -not $submission.pollUrl) {
@@ -70,7 +70,7 @@ This walkthrough uses the **daily GSP group consumption and generation** export 
 
    job_opener = build_opener(NoRedirect())
    job_headers = {"Authorization": f"Bearer {access_token}", "Accept": "application/json"}
-   submit_url = "https://tsti.sdr.elexon.co.uk/api/query/v1/gsp-group-consumption-and-generation/daily/download?startDate=2026-11-01&endDate=2026-11-01&limit=5"
+   submit_url = "https://tsti.sdr.elexon.co.uk/api/query/v1/gsp-group-consumption-and-generation/daily/download?startDate=2025-03-15&endDate=2025-03-15&limit=5"
    submit_request = Request(submit_url, method="POST", headers=job_headers)
    with job_opener.open(submit_request, timeout=30) as submit_response:
        if submit_response.status != 202:
@@ -100,7 +100,7 @@ This walkthrough uses the **daily GSP group consumption and generation** export 
      return url;
    }
    const jobHeaders = { Authorization: `Bearer ${accessToken}`, Accept: "application/json" };
-   const submitUrl = "https://tsti.sdr.elexon.co.uk/api/query/v1/gsp-group-consumption-and-generation/daily/download?startDate=2026-11-01&endDate=2026-11-01&limit=5";
+   const submitUrl = "https://tsti.sdr.elexon.co.uk/api/query/v1/gsp-group-consumption-and-generation/daily/download?startDate=2025-03-15&endDate=2025-03-15&limit=5";
    const submitResponse = await fetch(submitUrl, {
      method: "POST", headers: jobHeaders, redirect: "error",
    });
@@ -135,7 +135,7 @@ This walkthrough uses the **daily GSP group consumption and generation** export 
    using var jobClient = new HttpClient(jobHandler);
    jobClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
    jobClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-   const string submitUrl = "https://tsti.sdr.elexon.co.uk/api/query/v1/gsp-group-consumption-and-generation/daily/download?startDate=2026-11-01&endDate=2026-11-01&limit=5";
+   const string submitUrl = "https://tsti.sdr.elexon.co.uk/api/query/v1/gsp-group-consumption-and-generation/daily/download?startDate=2025-03-15&endDate=2025-03-15&limit=5";
    using var submitResponse = await jobClient.PostAsync(submitUrl, null);
    if (submitResponse.StatusCode != System.Net.HttpStatusCode.Accepted)
        throw new HttpRequestException($"Expected HTTP 202, received {(int)submitResponse.StatusCode}.");
@@ -156,8 +156,8 @@ This walkthrough uses the **daily GSP group consumption and generation** export 
 
    ```json
    {
-     "jobId": "123e4567-e89b-12d3-a456-426614174000",
-     "pollUrl": "https://tsti.sdr.elexon.co.uk/api/query/v1/gsp-group-consumption-and-generation/daily/123e4567-e89b-12d3-a456-426614174000"
+     "jobId": "JOB_123e4567-e89b-12d3-a456-426614174000",
+     "pollUrl": "https://tsti.sdr.elexon.co.uk/api/query/v1/gsp-group-consumption-and-generation/daily/JOB_123e4567-e89b-12d3-a456-426614174000"
    }
    ```
 
@@ -168,6 +168,8 @@ This walkthrough uses the **daily GSP group consumption and generation** export 
    Send authenticated `GET` requests to `pollUrl`. A successful status request returns HTTP `200` with `jobId`, `status`, `output`, `error`, and `downloadUrl`. `output`, `error`, and `downloadUrl` can be `null`.
 
    HTTP `200` here does **not** mean processing has completed. Stop on a populated `error`; download only when `downloadUrl` is available. The contract does not enumerate lifecycle status strings, so these examples display `status` rather than guessing values such as `Completed`.
+
+   The live tsti test reported `Submitted`, then `InProgress`, then `Completed`. These observed values are not an exhaustive list of possible statuses.
 
    The examples check every five seconds for up to ten minutes. Those are walkthrough choices, not a service-level guarantee. If the local wait expires, retain the job ID and resume polling later rather than resubmitting.
 
@@ -281,7 +283,7 @@ This walkthrough uses the **daily GSP group consumption and generation** export 
    </TabItem>
    </Tabs>
 
-   After successful processing, `output` describes the CSV using `fileName`, `fileSizeInBytes`, and `recordCount` (each can be `null`). `downloadUrl` is a relative path, for example `/api/query/v1/gsp-group-consumption-and-generation/daily/<jobId>/download`. Resolve it against the API hostname, not against `pollUrl`; the snippets do this for you.
+   After successful processing, `output` describes the CSV using `fileName`, `fileSizeInBytes`, and `recordCount` (each can be `null`). The published schema describes `downloadUrl` as a relative path, for example `/api/query/v1/gsp-group-consumption-and-generation/daily/<jobId>/download`, but live tsti returned an absolute URL. The snippets accept either form, resolving relative URLs against the API hostname rather than `pollUrl`, and require the same API origin.
 
 3. #### Download the CSV
 
@@ -349,7 +351,7 @@ This walkthrough uses the **daily GSP group consumption and generation** export 
    </TabItem>
    </Tabs>
 
-   Open the saved file with a CSV-aware tool and compare its rows with `output.recordCount` when available. Do not treat suppressed or missing data as zero. If a download is interrupted, the local file may be incomplete; discard that partial file before downloading the same job again.
+   Open the saved file with a CSV-aware tool and compare its rows with `output.recordCount` when available. The live test for `2025-03-15` returned five records, all with that settlement date, and a 235-byte CSV matching the job metadata. A completed job can also return a header-only CSV with `recordCount: 0`; this occurred when testing `2026-11-01`. The five-record limit is a maximum, not a guarantee of five records. Do not treat suppressed or missing data as zero. If a download is interrupted, the local file may be incomplete; discard that partial file before downloading the same job again.
 
 </Steps>
 
