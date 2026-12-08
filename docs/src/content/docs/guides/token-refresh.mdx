@@ -1,0 +1,289 @@
+---
+title: Token expiry and refresh
+description: Request offline access and use refresh tokens to obtain new SDR API access tokens.
+sidebar:
+  order: 2.5
+---
+
+import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+## Why refresh a token?
+
+An access token is a short-lived credential sent to the SDR API. The token response's `expires_in` value gives its lifetime in seconds from issuance; do not assume a fixed lifetime. An existing token cannot be extended. Your application must obtain a new one before making requests after it expires.
+
+For occasional use, repeat the device-code sign-in in [Authentication](../authentication/). For a longer-running client, a refresh token can obtain a new access token without asking the user to sign in each time.
+
+Request the OAuth scope `offline_access` during sign-in to ask for a refresh token. "Offline" means the user does not have to be actively signing in when the application renews access; network connectivity is still required. It does not grant additional SDR data permissions or turn delegated access into an application-only identity.
+
+The authentication quickstart omits this scope to keep the first request simple and avoid introducing a longer-lived credential that needs protection. Add it only when your client needs ongoing access. A refresh token is not permanent: expiry, revocation, or identity policies can require another interactive sign-in.
+
+## Try a refresh in tsti
+
+This walkthrough builds on the examples and runtime requirements in [Authentication](../authentication/#device-code-example). Use the same language throughout. For PowerShell and Python, keep the same session. For TypeScript and C#, use the authentication guide's device-code and token-polling snippets, followed by this page's token-capture, refresh, and Query snippets in the same program; omit the original Query snippet to avoid duplicate variable declarations.
+
+The shared tsti client registration has been verified to issue refresh tokens and accept a refresh-token exchange; other environments and registrations need their own confirmed configuration.
+
+<Steps>
+
+1. #### Request offline access during sign-in
+
+   In the authentication guide's **Request a device code** step, replace the scope entry with the matching line below:
+
+   <Tabs syncKey="authentication-language">
+   <TabItem label="PowerShell">
+
+   ```powershell
+   scope = 'api://b0d8dec4-5999-48d1-882c-f02019d8cf28/user_impersonation offline_access'
+   ```
+
+   </TabItem>
+   <TabItem label="Python">
+
+   ```python
+   "scope": "api://b0d8dec4-5999-48d1-882c-f02019d8cf28/user_impersonation offline_access",
+   ```
+
+   </TabItem>
+   <TabItem label="TypeScript">
+
+   ```typescript
+   scope: "api://b0d8dec4-5999-48d1-882c-f02019d8cf28/user_impersonation offline_access",
+   ```
+
+   </TabItem>
+   <TabItem label="C#">
+
+   ```csharp
+   ["scope"] = "api://b0d8dec4-5999-48d1-882c-f02019d8cf28/user_impersonation offline_access"
+   ```
+
+   </TabItem>
+   </Tabs>
+
+   Run that step and **Sign in and retrieve the token** again. Adding `offline_access` to a later refresh request cannot supply a refresh token that was never issued during sign-in.
+
+   The token response should now contain `refresh_token` as well as `access_token`. Immediately after the token-polling snippet, capture it in memory without printing it:
+
+   <Tabs syncKey="authentication-language">
+   <TabItem label="PowerShell">
+
+   ```powershell
+   $refreshToken = $result.refresh_token
+   if (-not $refreshToken) {
+       throw 'No refresh token was issued. Check the initial scope and registration.'
+   }
+   $accessTokenExpiresAt = [DateTimeOffset]::UtcNow.AddSeconds($result.expires_in)
+   ```
+
+   </TabItem>
+   <TabItem label="Python">
+
+   ```python
+   refresh_token = result.get("refresh_token")
+   if not refresh_token:
+       raise RuntimeError("No refresh token was issued. Check the initial scope and registration.")
+   access_token_expires_at = time.monotonic() + result["expires_in"]
+   ```
+
+   </TabItem>
+   <TabItem label="TypeScript">
+
+   ```typescript
+   if (!tokenResult ||
+       !("refresh_token" in tokenResult) || typeof tokenResult.refresh_token !== "string" ||
+       !tokenResult.refresh_token ||
+       !("expires_in" in tokenResult) || typeof tokenResult.expires_in !== "number") {
+     throw new Error("Missing refresh token or expiry. Check the initial scope and registration.");
+   }
+   let refreshToken = tokenResult.refresh_token;
+   let accessTokenExpiresAt = performance.now() + tokenResult.expires_in * 1000;
+   ```
+
+   </TabItem>
+   <TabItem label="C#">
+
+   ```csharp
+   var refreshToken = tokenResult?["refresh_token"]?.GetValue<string>();
+   if (string.IsNullOrEmpty(refreshToken))
+       throw new InvalidOperationException("No refresh token was issued. Check the initial scope and registration.");
+   var tokenLifetime = tokenResult?["expires_in"]?.GetValue<int>()
+       ?? throw new InvalidOperationException("Missing access token expiry.");
+   var accessTokenExpiresAt = DateTimeOffset.UtcNow.AddSeconds(tokenLifetime);
+   ```
+
+   </TabItem>
+   </Tabs>
+
+   Record expiry when the token arrives. The timestamp above is an approximation if you run it later.
+
+2. #### Exchange the refresh token for a new access token
+
+   You can test this immediately; you do not need to wait for the first access token to expire. In a running client, track expiry and acquire a replacement shortly before it is needed, allowing for clock differences and network latency.
+
+   Send a form-encoded POST to the same token endpoint. Use `grant_type=refresh_token`, the same client ID, the refresh token, and the delegated API scope:
+
+   <Tabs syncKey="authentication-language">
+   <TabItem label="PowerShell">
+
+   ```powershell
+   $renewed = Invoke-RestMethod -Method Post -Uri $tokenUrl `
+       -ContentType 'application/x-www-form-urlencoded' -SkipHttpErrorCheck -Body @{
+           grant_type = 'refresh_token'
+           client_id = $clientId
+           refresh_token = $refreshToken
+           scope = 'api://b0d8dec4-5999-48d1-882c-f02019d8cf28/user_impersonation'
+       }
+   if (-not $renewed.access_token) {
+       throw "Token refresh failed: $($renewed.error) $($renewed.error_description)"
+   }
+
+   $accessToken = $renewed.access_token
+   $accessTokenExpiresAt = [DateTimeOffset]::UtcNow.AddSeconds($renewed.expires_in)
+   if ($renewed.refresh_token) {
+       $refreshToken = $renewed.refresh_token
+   }
+   ```
+
+   </TabItem>
+   <TabItem label="Python">
+
+   ```python
+   renewed = post_form(token_url, {
+       "grant_type": "refresh_token",
+       "client_id": client_id,
+       "refresh_token": refresh_token,
+       "scope": "api://b0d8dec4-5999-48d1-882c-f02019d8cf28/user_impersonation",
+   })
+   if not renewed.get("access_token"):
+       raise RuntimeError(f"Token refresh failed: {renewed}")
+
+   access_token = renewed["access_token"]
+   access_token_expires_at = time.monotonic() + renewed["expires_in"]
+   if renewed.get("refresh_token"):
+       refresh_token = renewed["refresh_token"]
+   ```
+
+   </TabItem>
+   <TabItem label="TypeScript">
+
+   ```typescript
+   const renewed = await postForm(tokenUrl, {
+     grant_type: "refresh_token",
+     client_id: clientId,
+     refresh_token: refreshToken,
+     scope: "api://b0d8dec4-5999-48d1-882c-f02019d8cf28/user_impersonation",
+   });
+   if (!("access_token" in renewed) || typeof renewed.access_token !== "string" ||
+       !renewed.access_token ||
+       !("expires_in" in renewed) || typeof renewed.expires_in !== "number") {
+     throw new Error(`Token refresh failed: ${JSON.stringify(renewed)}`);
+   }
+   accessToken = renewed.access_token;
+   accessTokenExpiresAt = performance.now() + renewed.expires_in * 1000;
+   if ("refresh_token" in renewed && typeof renewed.refresh_token === "string" && renewed.refresh_token) {
+     refreshToken = renewed.refresh_token;
+   }
+   ```
+
+   </TabItem>
+   <TabItem label="C#">
+
+   ```csharp
+   var renewed = await PostFormAsync(client, tokenUrl, new()
+   {
+       ["grant_type"] = "refresh_token",
+       ["client_id"] = clientId,
+       ["refresh_token"] = refreshToken,
+       ["scope"] = "api://b0d8dec4-5999-48d1-882c-f02019d8cf28/user_impersonation"
+   });
+   var renewedAccessToken = renewed["access_token"]?.GetValue<string>();
+   if (string.IsNullOrEmpty(renewedAccessToken))
+       throw new InvalidOperationException($"Token refresh failed: {renewed}");
+   var renewedLifetime = renewed["expires_in"]?.GetValue<int>()
+       ?? throw new InvalidOperationException("Missing access token expiry.");
+
+   accessToken = renewedAccessToken;
+   accessTokenExpiresAt = DateTimeOffset.UtcNow.AddSeconds(renewedLifetime);
+   var replacementRefreshToken = renewed["refresh_token"]?.GetValue<string>();
+   if (!string.IsNullOrEmpty(replacementRefreshToken))
+       refreshToken = replacementRefreshToken;
+   ```
+
+   </TabItem>
+   </Tabs>
+
+   A successful response contains `token_type`, `expires_in`, and `access_token`, and can include a replacement `refresh_token`. The tsti test returned HTTP `200` with all four fields. Use the replacement refresh token when supplied; otherwise retain the current one. No client secret is needed for this public-client flow.
+
+3. #### Use the new access token
+
+   Send the new access token, not the refresh token, to the Query API:
+
+   <Tabs syncKey="authentication-language">
+   <TabItem label="PowerShell">
+
+   ```powershell
+   Invoke-RestMethod -Uri 'https://tsti.sdr.elexon.co.uk/api/query/v1/number-of-meters-in-a-gsp-group?offset=0&limit=5' `
+       -Headers @{ Authorization = "Bearer $accessToken"; Accept = 'application/json' }
+   ```
+
+   </TabItem>
+   <TabItem label="Python">
+
+   ```python
+   query_url = "https://tsti.sdr.elexon.co.uk/api/query/v1/number-of-meters-in-a-gsp-group?offset=0&limit=5"
+   request = Request(query_url, headers={
+       "Authorization": f"Bearer {access_token}",
+       "Accept": "application/json",
+   })
+   with urlopen(request, timeout=30) as response:
+       print(json.load(response))
+   ```
+
+   </TabItem>
+   <TabItem label="TypeScript">
+
+   ```typescript
+   const queryUrl = "https://tsti.sdr.elexon.co.uk/api/query/v1/number-of-meters-in-a-gsp-group?offset=0&limit=5";
+   const response = await fetch(queryUrl, {
+     headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
+   });
+   if (!response.ok) throw new Error(`Query request failed (HTTP ${response.status})`);
+   console.log(await response.json());
+   ```
+
+   </TabItem>
+   <TabItem label="C#">
+
+   ```csharp
+   const string queryUrl = "https://tsti.sdr.elexon.co.uk/api/query/v1/number-of-meters-in-a-gsp-group?offset=0&limit=5";
+   using var request = new HttpRequestMessage(HttpMethod.Get, queryUrl);
+   request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+   request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+   using var queryResponse = await client.SendAsync(request);
+   queryResponse.EnsureSuccessStatusCode();
+   Console.WriteLine(await queryResponse.Content.ReadAsStringAsync());
+   ```
+
+   </TabItem>
+   </Tabs>
+
+   The tsti test returned HTTP `200` with five items and pagination using an access token obtained through refresh. Your account still needs the required role.
+
+</Steps>
+
+## Production handling and troubleshooting
+
+Prefer [Microsoft Authentication Library (MSAL)](https://learn.microsoft.com/en-us/entra/identity-platform/msal-overview) over implementing this lifecycle manually. Use its token cache and silent token acquisition first, then prompt for interactive sign-in when required. For device-code sign-in, MSAL uses `AcquireTokenWithDeviceCode` in .NET and `acquireTokenByDeviceCode` in MSAL Node; scope handling and cache persistence depend on the library.
+
+Treat refresh tokens as sensitive credentials. Keep them out of source code, logs, URLs, screenshots, and support reports. If persistence is necessary, use your identity library's supported secure cache configuration and restrict access. Replace stored refresh tokens safely when a new one is issued. Do not send refresh tokens to the SDR API or ask users for their passwords.
+
+| Problem | Action |
+| --- | --- |
+| No `refresh_token` in the initial response | Confirm `offline_access` was included in the device-code request and repeat sign-in. If it is still absent, ask your onboarding contact to check the registration and identity policies. |
+| `invalid_grant` during refresh | The refresh token may be expired, revoked, or otherwise invalid. Repeat interactive sign-in; do not repeatedly retry the same rejected token. |
+| `interaction_required` or `consent_required` | Return to interactive sign-in so the user can satisfy the identity provider's requirements. |
+| `invalid_client` or `invalid_scope` | Check the client ID, tenant, flow configuration, and scope match the original environment. See [authentication troubleshooting](../authentication/#troubleshoot-authorization). |
+| API returns `401` after refresh | Check that the request uses the new access token and the correct environment. A refresh response does not itself prove the token targets the API being called. |
+| API returns `403` | Refresh does not grant new roles. Confirm the user's access level, roles, and any MFA requirements. |
+
+If refresh fails, do not continue making API requests with a token you know has expired. Surface the error and request sign-in when required.
