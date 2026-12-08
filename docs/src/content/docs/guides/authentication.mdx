@@ -11,10 +11,10 @@ import { Steps } from '@astrojs/starlight/components';
 
 To connect to the APIs:
 
-- Register an account through the [main portal](https://sdr.elexon.co.uk) or the portal page for your environment. Access to protected API operations depends on your account's roles.
-- For Query requests, obtain a Microsoft Entra External ID access token using the steps below.
-- Request the OAuth scope for your environment. The tsti scope is `api://b0d8dec4-5999-48d1-882c-f02019d8cf28/user_impersonation`.
-- Ensure your account has the role required for the operation. Authorization is based on roles, not operation-specific scopes.
+- Register an account through the [main portal](https://sdr.elexon.co.uk) or the portal page for your environment. Ensure the account has the role required for the Query operation.
+- Ask your SDR API onboarding contact for an application (client) ID for your environment. A portal account alone is not the application registration. If you do not have an onboarding contact, use your existing SDR support channel to request these details before continuing.
+- Confirm that the application registration can use the chosen sign-in flow and request the environment's delegated API scope. The device-code example below needs a public client registration enabled for device code flow. Ask your onboarding contact to confirm the registration and permissions if you are unsure.
+- For Query requests, obtain a Microsoft Entra External ID **access token** using that registration and scope. Authorization is based on the signed-in user's roles, not operation-specific scopes.
 
 You can browse the public Catalog without signing in, but we recommend sending a bearer token for better rate limits.
 
@@ -25,11 +25,19 @@ You can browse the public Catalog without signing in, but we recommend sending a
 
 ## Obtain an SDR API access token
 
-Use **Device Authorization** (device code flow) for a command-line or input-constrained client when enabled for your registration. If your application can receive a browser redirect, use **Authorization Code with PKCE** instead. Prefer a maintained identity library such as Microsoft Authentication Library (MSAL) in your application. Do not use client credentials to represent a person or embed a client secret in a public client.
+Use **Device Authorization** (device code flow) for a command-line or input-constrained client when enabled for your registration. This is a delegated flow: the user signs in and the application uses the resulting access token on their behalf. It needs a client ID, but **not a client secret**. If your application can receive a browser redirect, use **Authorization Code with PKCE** instead. Prefer a maintained identity library such as Microsoft Authentication Library (MSAL) in your application. Do not use client credentials to represent a person or embed a client secret in a public client. The documentation does not establish support for unattended client-credentials access; confirm that separately with your onboarding contact.
 
 ### Device code example (PowerShell 7)
 
-This example uses the **tsti test environment**, including its sign-in tenant and API hostname. Run all three steps in the same PowerShell session. Use the application (client) ID supplied during API onboarding for tsti. The registration must be enabled for public client flows and allowed to request the tsti delegated API scope. The user's roles determine which operations are authorized. For another environment, use its matching tenant, client ID, scope, and API hostname.
+This example uses the **tsti test environment**, including its sign-in tenant and API hostname. You need PowerShell 7, a browser, your SDR account, and a tsti application (client) ID with the registration and permissions described above. Run all three steps in the same PowerShell session. For another environment, obtain its matching tenant, client ID, scope, and API hostname from your onboarding contact; do not mix settings between environments.
+
+| tsti setting | Value |
+| --- | --- |
+| Client ID | Your onboarded application's ID; enter it when prompted |
+| Delegated scope | `api://b0d8dec4-5999-48d1-882c-f02019d8cf28/user_impersonation` |
+| Device authorization endpoint | `https://elxsdrcsnpd.ciamlogin.com/c88e02ed-0bf9-457c-be96-7f53a1fb6a4f/oauth2/v2.0/devicecode` |
+| Token endpoint | `https://elxsdrcsnpd.ciamlogin.com/c88e02ed-0bf9-457c-be96-7f53a1fb6a4f/oauth2/v2.0/token` |
+| API hostname | `https://tsti.sdr.elexon.co.uk` |
 
 <Steps>
 
@@ -54,9 +62,11 @@ This example uses the **tsti test environment**, including its sign-in tenant an
    Write-Host "Open $($device.verification_uri) in your browser and enter $($device.user_code)."
    ```
 
+   The form-encoded request contains `client_id` and `scope`. A successful response contains a `device_code` for the token request, a `user_code` and `verification_uri` for sign-in, and expiry and polling interval values. The code above prints the sign-in instructions; do not share the device code.
+
 2. #### Sign in and retrieve the token
 
-   Open the URL printed in step 1 and enter the displayed code to sign in. Only enter a code for a sign-in you initiated yourself. The following code polls for the access token while you finish signing in.
+   Open the URL printed in step 1 and enter the displayed code to sign in with your SDR account. Only enter a code for a sign-in you initiated yourself. Run the following in the same PowerShell session. It sends a form-encoded POST to the token endpoint with `grant_type`, the same `client_id`, and the `device_code` from step 1, and polls while you finish signing in.
 
    ```powershell
    $tokenUrl = 'https://elxsdrcsnpd.ciamlogin.com/c88e02ed-0bf9-457c-be96-7f53a1fb6a4f/oauth2/v2.0/token'
@@ -84,6 +94,19 @@ This example uses the **tsti test environment**, including its sign-in tenant an
    if (-not $accessToken) { throw 'Device code expired. Start the sign-in flow again.' }
    ```
 
+   A successful token response has this shape (values are illustrative):
+
+   ```json
+   {
+     "token_type": "Bearer",
+     "scope": "api://b0d8dec4-5999-48d1-882c-f02019d8cf28/user_impersonation",
+     "expires_in": 3600,
+     "access_token": "<access-token>"
+   }
+   ```
+
+   The script stores `access_token` in `$accessToken` without printing it. Actual response fields and expiry can differ. `authorization_pending` while waiting for sign-in is normal; `slow_down` means the polling interval must be increased, as the script does.
+
 3. #### Call the Query API
 
    Use the access token, not an ID token, to call the tsti API:
@@ -101,7 +124,10 @@ Keep tokens out of URLs, source code, shared configuration, logs, screenshots, a
 
 | Response | What to check |
 | --- | --- |
-| `401 Unauthorized` | The token may be missing, expired, or invalid. Check that it is an access token issued by the correct tenant for the SDR API, then acquire a fresh token if needed. |
+| `invalid_client` or `unauthorized_client` during sign-in | Check the client ID and tenant belong to the same environment. Ask your onboarding contact to confirm the registration is enabled for the selected flow and permitted to access the API. |
+| `invalid_scope` or a consent error | Check the scope and tenant for your environment; ask your onboarding contact to confirm the delegated API permission and required consent. |
+| `authorization_pending`, `slow_down`, or an expired device code | Complete sign-in in the browser. Continue polling at the instructed interval; if the code expires, start again at step 1. |
+| `401 Unauthorized` | Check `Authorization: Bearer <access-token>` is present and uses the access token, not the ID token or device code. The token may be expired or issued for the wrong tenant or API; obtain a fresh token with the matching environment settings. |
 | `403 Forbidden` | Check that the user has the role required for the operation. For Level 2, confirm the user has Level 2 access and has completed MFA. |
 
-If the user's roles or access level change, obtain a new access token; the claims in one that's already issued do not change. Use [the quickstart](../first-request/#sign-in-and-call-a-protected-query-operation) to see a complete request.
+If the user's roles or access level change, obtain a new access token; the claims in one that's already issued do not change. If the problem persists, contact SDR support with the environment, operation, error code, and time of the request. Do not send access tokens, device codes, passwords, or client secrets. Use [the quickstart](../first-request/#sign-in-and-call-a-protected-query-operation) to see a complete request.
