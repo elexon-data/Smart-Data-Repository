@@ -5,15 +5,16 @@ sidebar:
   order: 2
 ---
 
-import { Steps } from '@astrojs/starlight/components';
+import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
 
 ## When you need a token
 
 To connect to the APIs:
 
 - Register an account through the [main portal](https://sdr.elexon.co.uk) or the portal page for your environment. Ensure the account has the role required for the Query operation.
-- Ask your SDR API onboarding contact for an application (client) ID for your environment. A portal account alone is not the application registration. If you do not have an onboarding contact, use your existing SDR support channel to request these details before continuing.
-- Confirm that the application registration can use the chosen sign-in flow and request the environment's delegated API scope. The device-code example below needs a public client registration enabled for device code flow. Ask your onboarding contact to confirm the registration and permissions if you are unsure.
+- Obtain your environment's Microsoft Entra tenant ID during SDR API onboarding. The tsti tenant ID is listed below.
+- For tsti, use the shared application (client) ID in the example below. For another environment or your own application registration, ask your SDR API onboarding contact for the appropriate client ID. A portal account alone is not the application registration.
+- If using your own application registration, confirm it can use the chosen sign-in flow and request the environment's delegated API scope. The device-code example below needs a public client registration enabled for device code flow. Ask your onboarding contact to confirm the registration and permissions if you are unsure.
 - For Query requests, obtain a Microsoft Entra External ID **access token** using that registration and scope. Authorization is based on the signed-in user's roles, not operation-specific scopes.
 
 You can browse the public Catalog without signing in, but we recommend sending a bearer token for better rate limits.
@@ -27,13 +28,18 @@ You can browse the public Catalog without signing in, but we recommend sending a
 
 Use **Device Authorization** (device code flow) for a command-line or input-constrained client when enabled for your registration. This is a delegated flow: the user signs in and the application uses the resulting access token on their behalf. It needs a client ID, but **not a client secret**. If your application can receive a browser redirect, use **Authorization Code with PKCE** instead. Prefer a maintained identity library such as Microsoft Authentication Library (MSAL) in your application. Do not use client credentials to represent a person or embed a client secret in a public client. The documentation does not establish support for unattended client-credentials access; confirm that separately with your onboarding contact.
 
-### Device code example (PowerShell 7)
+### Device code example
 
-This example uses the **tsti test environment**, including its sign-in tenant and API hostname. You need PowerShell 7, a browser, your SDR account, and a tsti application (client) ID with the registration and permissions described above. Run all three steps in the same PowerShell session. For another environment, obtain its matching tenant, client ID, scope, and API hostname from your onboarding contact; do not mix settings between environments.
+This example uses the **tsti test environment**, including its shared client ID, sign-in tenant, and API hostname. You need a browser, your SDR account, and PowerShell 7, Python 3, Node.js 22.18 or later for TypeScript, or the .NET 8 SDK or later for C#. No additional packages are needed.
+
+Run the PowerShell or Python snippets in order in the same PowerShell session or Python interactive session (`python`); each step uses variables from the previous one. For TypeScript, copy the three snippets in order into `auth.mts`, then run `node auth.mts`. For C#, create a console project with `dotnet new console -n SdrAuth`, replace `SdrAuth\Program.cs` with the three snippets in order, and run `dotnet run --project SdrAuth`. The TypeScript and C# programs print the sign-in instructions, poll for a token, and call the API.
+
+For another environment, obtain its matching tenant, client ID, scope, and API hostname from your onboarding contact; do not mix settings between environments.
 
 | tsti setting | Value |
 | --- | --- |
-| Client ID | Your onboarded application's ID; enter it when prompted |
+| Tenant ID | `c88e02ed-0bf9-457c-be96-7f53a1fb6a4f` |
+| Shared client ID | `f0ecb1b1-6823-473b-b062-707d07ca2aa5` |
 | Delegated scope | `api://b0d8dec4-5999-48d1-882c-f02019d8cf28/user_impersonation` |
 | Device authorization endpoint | `https://elxsdrcsnpd.ciamlogin.com/c88e02ed-0bf9-457c-be96-7f53a1fb6a4f/oauth2/v2.0/devicecode` |
 | Token endpoint | `https://elxsdrcsnpd.ciamlogin.com/c88e02ed-0bf9-457c-be96-7f53a1fb6a4f/oauth2/v2.0/token` |
@@ -43,8 +49,13 @@ This example uses the **tsti test environment**, including its sign-in tenant an
 
 1. #### Request a device code
 
+   Start a device-code sign-in by sending your client ID and the SDR API scope to Microsoft Entra. The response links your application to a sign-in session: it provides a code for you to enter in a browser and a separate device code for the application to use when requesting your access token. This lets you sign in without giving your password to the application.
+
+   <Tabs syncKey="authentication-language">
+   <TabItem label="PowerShell">
+
    ```powershell
-   $clientId = Read-Host 'SDR application (client) ID'
+   $clientId = 'f0ecb1b1-6823-473b-b062-707d07ca2aa5'
    $deviceCodeUrl = 'https://elxsdrcsnpd.ciamlogin.com/c88e02ed-0bf9-457c-be96-7f53a1fb6a4f/oauth2/v2.0/devicecode'
 
    $accessToken = $null
@@ -62,11 +73,128 @@ This example uses the **tsti test environment**, including its sign-in tenant an
    Write-Host "Open $($device.verification_uri) in your browser and enter $($device.user_code)."
    ```
 
-   The form-encoded request contains `client_id` and `scope`. A successful response contains a `device_code` for the token request, a `user_code` and `verification_uri` for sign-in, and expiry and polling interval values. The code above prints the sign-in instructions; do not share the device code.
+   </TabItem>
+   <TabItem label="Python">
+
+   ```python
+   import json
+   import time
+   from urllib.error import HTTPError
+   from urllib.parse import urlencode
+   from urllib.request import Request, urlopen
+
+   client_id = "f0ecb1b1-6823-473b-b062-707d07ca2aa5"
+   device_code_url = "https://elxsdrcsnpd.ciamlogin.com/c88e02ed-0bf9-457c-be96-7f53a1fb6a4f/oauth2/v2.0/devicecode"
+
+   def post_form(url, data):
+       request = Request(url, data=urlencode(data).encode("utf-8"))
+       try:
+           with urlopen(request, timeout=30) as response:
+               return json.load(response)
+       except HTTPError as error:
+           return json.load(error)
+
+   device = post_form(device_code_url, {
+       "client_id": client_id,
+       "scope": "api://b0d8dec4-5999-48d1-882c-f02019d8cf28/user_impersonation",
+   })
+   if "device_code" not in device:
+       raise RuntimeError(f"Device authorization failed: {device}")
+
+   deadline = time.monotonic() + device["expires_in"]
+   interval = int(device.get("interval", 5))
+   print(f"Open {device['verification_uri']} in your browser and enter {device['user_code']}.")
+   ```
+
+   </TabItem>
+   <TabItem label="TypeScript">
+
+   ```typescript
+   const clientId = "f0ecb1b1-6823-473b-b062-707d07ca2aa5";
+   const deviceCodeUrl = "https://elxsdrcsnpd.ciamlogin.com/c88e02ed-0bf9-457c-be96-7f53a1fb6a4f/oauth2/v2.0/devicecode";
+
+   async function postForm(url: string, values: Record<string, string>) {
+     const response = await fetch(url, {
+       method: "POST",
+       body: new URLSearchParams(values),
+     });
+     const body: unknown = await response.json();
+     if (body === null || typeof body !== "object" || Array.isArray(body)) {
+       throw new Error(`Unexpected response (HTTP ${response.status})`);
+     }
+     if (!response.ok && !("error" in body)) {
+       throw new Error(`Request failed (HTTP ${response.status})`);
+     }
+     return body;
+   }
+
+   const device = await postForm(deviceCodeUrl, {
+     client_id: clientId,
+     scope: "api://b0d8dec4-5999-48d1-882c-f02019d8cf28/user_impersonation",
+   });
+   if (!("device_code" in device) || typeof device.device_code !== "string" ||
+       !("user_code" in device) || typeof device.user_code !== "string" ||
+       !("verification_uri" in device) || typeof device.verification_uri !== "string" ||
+       !("expires_in" in device) || typeof device.expires_in !== "number") {
+     throw new Error(`Device authorization failed: ${JSON.stringify(device)}`);
+   }
+   const deadline = performance.now() + device.expires_in * 1000;
+   let interval = "interval" in device && typeof device.interval === "number" ? device.interval : 5;
+   console.log(`Open ${device.verification_uri} in your browser and enter ${device.user_code}.`);
+   ```
+
+   </TabItem>
+   <TabItem label="C#">
+
+   ```csharp
+   using System.Diagnostics;
+   using System.Net.Http.Headers;
+   using System.Text.Json.Nodes;
+
+   using var client = new HttpClient();
+   const string clientId = "f0ecb1b1-6823-473b-b062-707d07ca2aa5";
+   const string deviceCodeUrl = "https://elxsdrcsnpd.ciamlogin.com/c88e02ed-0bf9-457c-be96-7f53a1fb6a4f/oauth2/v2.0/devicecode";
+
+   static async Task<JsonObject> PostFormAsync(HttpClient client, string url, Dictionary<string, string> values)
+   {
+       using var content = new FormUrlEncodedContent(values);
+       using var response = await client.PostAsync(url, content);
+       var body = JsonNode.Parse(await response.Content.ReadAsStringAsync())?.AsObject()
+           ?? throw new InvalidOperationException($"Unexpected response (HTTP {(int)response.StatusCode}).");
+       if (!response.IsSuccessStatusCode && body["error"] is null)
+           throw new HttpRequestException($"Request failed (HTTP {(int)response.StatusCode}).");
+       return body;
+   }
+
+   var device = await PostFormAsync(client, deviceCodeUrl, new()
+   {
+       ["client_id"] = clientId,
+       ["scope"] = "api://b0d8dec4-5999-48d1-882c-f02019d8cf28/user_impersonation"
+   });
+   var deviceCode = device["device_code"]?.GetValue<string>()
+       ?? throw new InvalidOperationException($"Device authorization failed: {device}");
+   var userCode = device["user_code"]?.GetValue<string>()
+       ?? throw new InvalidOperationException("Missing user code.");
+   var verificationUri = device["verification_uri"]?.GetValue<string>()
+       ?? throw new InvalidOperationException("Missing verification URI.");
+   var expiresIn = device["expires_in"]?.GetValue<int>()
+       ?? throw new InvalidOperationException("Missing device code expiry.");
+   var interval = device["interval"]?.GetValue<int>() ?? 5;
+   var elapsed = Stopwatch.StartNew();
+   Console.WriteLine($"Open {verificationUri} in your browser and enter {userCode}.");
+   ```
+
+   </TabItem>
+   </Tabs>
+
+   The form-encoded request contains `client_id` and `scope`. A successful response contains a `device_code` for the token request, a `user_code` and `verification_uri` for sign-in, and expiry and polling interval values. The code above prints the sign-in instructions; do not share the device code. Receiving a device code does not guarantee that the registration is configured to complete the token request.
 
 2. #### Sign in and retrieve the token
 
-   Open the URL printed in step 1 and enter the displayed code to sign in with your SDR account. Only enter a code for a sign-in you initiated yourself. Run the following in the same PowerShell session. It sends a form-encoded POST to the token endpoint with `grant_type`, the same `client_id`, and the `device_code` from step 1, and polls while you finish signing in.
+   Open the URL printed in step 1 and enter the displayed code to sign in with your SDR account. Only enter a code for a sign-in you initiated yourself. In PowerShell or Python, run the following in the same session; in TypeScript or C#, include it in the program described above. It sends a form-encoded POST to the token endpoint with `grant_type`, the same `client_id`, and the `device_code` from step 1, and polls while you finish signing in.
+
+   <Tabs syncKey="authentication-language">
+   <TabItem label="PowerShell">
 
    ```powershell
    $tokenUrl = 'https://elxsdrcsnpd.ciamlogin.com/c88e02ed-0bf9-457c-be96-7f53a1fb6a4f/oauth2/v2.0/token'
@@ -94,6 +222,100 @@ This example uses the **tsti test environment**, including its sign-in tenant an
    if (-not $accessToken) { throw 'Device code expired. Start the sign-in flow again.' }
    ```
 
+   </TabItem>
+   <TabItem label="Python">
+
+   ```python
+   token_url = "https://elxsdrcsnpd.ciamlogin.com/c88e02ed-0bf9-457c-be96-7f53a1fb6a4f/oauth2/v2.0/token"
+   access_token = None
+   while time.monotonic() + interval < deadline:
+       time.sleep(interval)
+       result = post_form(token_url, {
+           "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+           "client_id": client_id,
+           "device_code": device["device_code"],
+       })
+       if "access_token" in result:
+           access_token = result["access_token"]
+           break
+       if result.get("error") == "authorization_pending":
+           continue
+       if result.get("error") == "slow_down":
+           interval += 5
+           continue
+       raise RuntimeError(f"Token request failed: {result}")
+
+   if not access_token:
+       raise RuntimeError("Device code expired. Start the sign-in flow again.")
+   ```
+
+   </TabItem>
+   <TabItem label="TypeScript">
+
+   ```typescript
+   const tokenUrl = "https://elxsdrcsnpd.ciamlogin.com/c88e02ed-0bf9-457c-be96-7f53a1fb6a4f/oauth2/v2.0/token";
+   let accessToken: string | undefined;
+   let tokenResult: object | undefined;
+   while (performance.now() + interval * 1000 < deadline) {
+     await new Promise(resolve => setTimeout(resolve, interval * 1000));
+     const result = await postForm(tokenUrl, {
+       grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+       client_id: clientId,
+       device_code: device.device_code,
+     });
+     if ("access_token" in result && typeof result.access_token === "string" && result.access_token) {
+       accessToken = result.access_token;
+       tokenResult = result;
+       break;
+     }
+     if ("error" in result && result.error === "authorization_pending") continue;
+     if ("error" in result && result.error === "slow_down") {
+       interval += 5;
+       continue;
+     }
+     throw new Error(`Token request failed: ${JSON.stringify(result)}`);
+   }
+   if (!accessToken) throw new Error("Device code expired. Start the sign-in flow again.");
+   ```
+
+   </TabItem>
+   <TabItem label="C#">
+
+   ```csharp
+   const string tokenUrl = "https://elxsdrcsnpd.ciamlogin.com/c88e02ed-0bf9-457c-be96-7f53a1fb6a4f/oauth2/v2.0/token";
+   string? accessToken = null;
+   JsonObject? tokenResult = null;
+   while (elapsed.Elapsed.TotalSeconds + interval < expiresIn)
+   {
+       await Task.Delay(TimeSpan.FromSeconds(interval));
+       var result = await PostFormAsync(client, tokenUrl, new()
+       {
+           ["grant_type"] = "urn:ietf:params:oauth:grant-type:device_code",
+           ["client_id"] = clientId,
+           ["device_code"] = deviceCode
+       });
+       accessToken = result["access_token"]?.GetValue<string>();
+       if (!string.IsNullOrEmpty(accessToken))
+       {
+           tokenResult = result;
+           break;
+       }
+       var error = result["error"]?.GetValue<string>();
+       if (error == "authorization_pending") continue;
+       if (error == "slow_down")
+       {
+           interval += 5;
+           continue;
+       }
+       throw new InvalidOperationException($"Token request failed: {result}");
+   }
+   if (string.IsNullOrEmpty(accessToken))
+       throw new InvalidOperationException("Device code expired. Start the sign-in flow again.");
+   ```
+
+   </TabItem>
+   </Tabs>
+
    A successful token response has this shape (values are illustrative):
 
    ```json
@@ -105,26 +327,70 @@ This example uses the **tsti test environment**, including its sign-in tenant an
    }
    ```
 
-   The script stores `access_token` in `$accessToken` without printing it. Actual response fields and expiry can differ. `authorization_pending` while waiting for sign-in is normal; `slow_down` means the polling interval must be increased, as the script does.
+   The examples store the access token in a variable without printing it. Actual response fields and expiry can differ. `authorization_pending` while waiting for sign-in is normal; `slow_down` means the polling interval must be increased, as the examples do.
 
 3. #### Call the Query API
 
    Use the access token, not an ID token, to call the tsti API:
+
+   <Tabs syncKey="authentication-language">
+   <TabItem label="PowerShell">
 
    ```powershell
    Invoke-RestMethod -Uri 'https://tsti.sdr.elexon.co.uk/api/query/v1/number-of-meters-in-a-gsp-group?offset=0&limit=5' `
        -Headers @{ Authorization = "Bearer $accessToken"; Accept = 'application/json' }
    ```
 
+   </TabItem>
+   <TabItem label="Python">
+
+   ```python
+   query_url = "https://tsti.sdr.elexon.co.uk/api/query/v1/number-of-meters-in-a-gsp-group?offset=0&limit=5"
+   request = Request(query_url, headers={
+       "Authorization": f"Bearer {access_token}",
+       "Accept": "application/json",
+   })
+   with urlopen(request, timeout=30) as response:
+       print(json.load(response))
+   ```
+
+   </TabItem>
+   <TabItem label="TypeScript">
+
+   ```typescript
+   const queryUrl = "https://tsti.sdr.elexon.co.uk/api/query/v1/number-of-meters-in-a-gsp-group?offset=0&limit=5";
+   const response = await fetch(queryUrl, {
+     headers: { Authorization: `Bearer ${accessToken}`, Accept: "application/json" },
+   });
+   if (!response.ok) throw new Error(`Query request failed (HTTP ${response.status})`);
+   console.log(await response.json());
+   ```
+
+   </TabItem>
+   <TabItem label="C#">
+
+   ```csharp
+   const string queryUrl = "https://tsti.sdr.elexon.co.uk/api/query/v1/number-of-meters-in-a-gsp-group?offset=0&limit=5";
+   using var request = new HttpRequestMessage(HttpMethod.Get, queryUrl);
+   request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+   request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+   using var queryResponse = await client.SendAsync(request);
+   queryResponse.EnsureSuccessStatusCode();
+   Console.WriteLine(await queryResponse.Content.ReadAsStringAsync());
+   ```
+
+   </TabItem>
+   </Tabs>
+
 </Steps>
 
-Keep tokens out of URLs, source code, shared configuration, logs, screenshots, and support reports. Use your identity library's token cache and renewal mechanisms rather than collecting or storing the user's password.
+Keep tokens out of URLs, source code, shared configuration, logs, screenshots, and support reports. These examples obtain a short-lived access token without requesting a refresh token. When it expires, repeat the sign-in flow, or follow [Token expiry and refresh](../token-refresh/) for longer-running clients. Use an identity library's token cache and renewal mechanisms in production rather than collecting or storing the user's password.
 
 ## Troubleshoot authorization
 
 | Response | What to check |
 | --- | --- |
-| `invalid_client` or `unauthorized_client` during sign-in | Check the client ID and tenant belong to the same environment. Ask your onboarding contact to confirm the registration is enabled for the selected flow and permitted to access the API. |
+| `invalid_client` or `unauthorized_client` during sign-in | Check the client ID and tenant belong to the same environment. If the token request reports `AADSTS7000218` and asks for a `client_secret` or `client_assertion`, ask your onboarding contact to confirm that the application is enabled as a public client for device code flow. Do not add a secret to this public-client example. Also confirm that the registration is permitted to access the API. |
 | `invalid_scope` or a consent error | Check the scope and tenant for your environment; ask your onboarding contact to confirm the delegated API permission and required consent. |
 | `authorization_pending`, `slow_down`, or an expired device code | Complete sign-in in the browser. Continue polling at the instructed interval; if the code expires, start again at step 1. |
 | `401 Unauthorized` | Check `Authorization: Bearer <access-token>` is present and uses the access token, not the ID token or device code. The token may be expired or issued for the wrong tenant or API; obtain a fresh token with the matching environment settings. |
