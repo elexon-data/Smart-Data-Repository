@@ -21,4 +21,6 @@ Catalog search supports the `q` search term and documented filters such as `keyw
 
 Narrow the request with supported filters when you only need a subset. Where the operation offers a file download, use its documented media type and stream large files rather than loading them entirely into memory. For operations that expose a job workflow, submit the job, save its identifier, check the documented status operation, and request the download only when the job is ready. Don't assume every download requires a job.
 
+For a step-by-step example in PowerShell, Python, TypeScript, or C#, see [Run an asynchronous query job](../async-query-jobs/).
+
 Check dataset-specific limits and suppression rules before interpreting results. Don't treat missing or suppressed values as zero unless the dataset documentation explicitly says to.

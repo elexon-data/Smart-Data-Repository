@@ -1,0 +1,369 @@
+---
+title: Run an asynchronous query job
+description: Submit a Query API export, poll for completion, and download the CSV results.
+sidebar:
+  order: 4.5
+---
+
+import { Steps, Tabs, TabItem } from '@astrojs/starlight/components';
+
+An asynchronous query job prepares an export in the background. Instead of keeping the submission request open until all results are ready, the API returns a job identifier and a status URL. Your client checks that URL and downloads the CSV when it is available.
+
+This walkthrough uses the **daily GSP group consumption and generation** export in **tsti**. It follows the published API contract; availability and data in your environment must be confirmed separately. A direct `GET` download also exists for this dataset, but this walkthrough uses the asynchronous `POST` workflow.
+
+## Before you start
+
+- Obtain a tsti access token using [Authentication](../authentication/). This dataset requires **`SDR.Level2`**, Level 2 access, and MFA; the Level 1 meter-count quickstart does not establish access to this export.
+- Use the same language and runtime as the authentication walkthrough. PowerShell uses `$accessToken`, Python uses `access_token`, and TypeScript and C# use `accessToken`.
+- Keep the same PowerShell or Python session. For TypeScript and C#, append this page's snippets in order after the authentication guide's token-polling snippet, **omitting its Query API snippet**.
+- Choose a date range containing data you can access. The examples use one illustrative day, `2026-11-01`, and cap the export at five records. Dates are inclusive UTC dates. Change them if that date is unavailable; an empty export does not necessarily mean the job failed.
+- Choose a writable directory. The download is saved as `gsp-daily.csv` without overwriting an existing file.
+
+<Steps>
+
+1. #### Submit the export
+
+   Send `POST` to the dataset's `/download` route with filters in the query string. There is **no JSON request body**. This request creates a job; do not automatically repeat it after a timeout because the first request may already have succeeded.
+
+   <Tabs syncKey="authentication-language">
+   <TabItem label="PowerShell">
+
+   ```powershell
+   $apiBase = [Uri]'https://tsti.sdr.elexon.co.uk/'
+   function Resolve-SdrJobUrl([string]$value) {
+       $uri = [Uri]::new($apiBase, $value)
+       if ($uri.GetLeftPart([UriPartial]::Authority) -ne $apiBase.GetLeftPart([UriPartial]::Authority) -or $uri.UserInfo) {
+           throw 'Job URL must use the same SDR API origin.'
+       }
+       return $uri
+   }
+   $jobHeaders = @{ Authorization = "Bearer $accessToken"; Accept = 'application/json' }
+   $submitUrl = 'https://tsti.sdr.elexon.co.uk/api/query/v1/gsp-group-consumption-and-generation/daily/download?startDate=2026-11-01&endDate=2026-11-01&limit=5'
+   $submission = Invoke-RestMethod -Method Post -Uri $submitUrl -Headers $jobHeaders `
+       -StatusCodeVariable submitStatus -MaximumRedirection 0
+   if ($submitStatus -ne 202 -or -not $submission.jobId -or -not $submission.pollUrl) {
+       throw 'Expected HTTP 202 with jobId and pollUrl.'
+   }
+   $jobId = $submission.jobId
+   $pollUrl = Resolve-SdrJobUrl $submission.pollUrl
+   Write-Host "Submitted job $jobId"
+   ```
+
+   </TabItem>
+   <TabItem label="Python">
+
+   ```python
+   from urllib.parse import urljoin, urlsplit
+   from urllib.request import HTTPRedirectHandler, build_opener
+
+   api_base = "https://tsti.sdr.elexon.co.uk/"
+   def resolve_job_url(value):
+       url = urljoin(api_base, value)
+       parts = urlsplit(url)
+       if (parts.scheme, parts.netloc) != ("https", "tsti.sdr.elexon.co.uk"):
+           raise RuntimeError("Job URL must use the same SDR API origin.")
+       return url
+
+   class NoRedirect(HTTPRedirectHandler):
+       def redirect_request(self, req, fp, code, msg, headers, newurl):
+           return None
+
+   job_opener = build_opener(NoRedirect())
+   job_headers = {"Authorization": f"Bearer {access_token}", "Accept": "application/json"}
+   submit_url = "https://tsti.sdr.elexon.co.uk/api/query/v1/gsp-group-consumption-and-generation/daily/download?startDate=2026-11-01&endDate=2026-11-01&limit=5"
+   submit_request = Request(submit_url, method="POST", headers=job_headers)
+   with job_opener.open(submit_request, timeout=30) as submit_response:
+       if submit_response.status != 202:
+           raise RuntimeError(f"Expected HTTP 202, received {submit_response.status}.")
+       submission = json.load(submit_response)
+
+   if not submission.get("jobId") or not submission.get("pollUrl"):
+       raise RuntimeError("Missing jobId or pollUrl.")
+   job_id = submission["jobId"]
+   poll_url = resolve_job_url(submission["pollUrl"])
+   print(f"Submitted job {job_id}")
+   ```
+
+   </TabItem>
+   <TabItem label="TypeScript">
+
+   ```typescript
+   import { createWriteStream } from "node:fs";
+   import { pipeline } from "node:stream/promises";
+
+   const apiBase = "https://tsti.sdr.elexon.co.uk/";
+   function resolveJobUrl(value: string) {
+     const url = new URL(value, apiBase);
+     if (url.origin !== new URL(apiBase).origin || url.username || url.password) {
+       throw new Error("Job URL must use the same SDR API origin.");
+     }
+     return url;
+   }
+   const jobHeaders = { Authorization: `Bearer ${accessToken}`, Accept: "application/json" };
+   const submitUrl = "https://tsti.sdr.elexon.co.uk/api/query/v1/gsp-group-consumption-and-generation/daily/download?startDate=2026-11-01&endDate=2026-11-01&limit=5";
+   const submitResponse = await fetch(submitUrl, {
+     method: "POST", headers: jobHeaders, redirect: "error",
+   });
+   if (submitResponse.status !== 202) {
+     throw new Error(`Expected HTTP 202, received ${submitResponse.status}`);
+   }
+   const submission: unknown = await submitResponse.json();
+   if (!submission || typeof submission !== "object" ||
+       !("jobId" in submission) || typeof submission.jobId !== "string" || !submission.jobId ||
+       !("pollUrl" in submission) || typeof submission.pollUrl !== "string" || !submission.pollUrl) {
+     throw new Error("Missing jobId or pollUrl.");
+   }
+   const jobId = submission.jobId;
+   const pollUrl = resolveJobUrl(submission.pollUrl);
+   console.log(`Submitted job ${jobId}`);
+   ```
+
+   </TabItem>
+   <TabItem label="C#">
+
+   ```csharp
+   var apiBase = new Uri("https://tsti.sdr.elexon.co.uk/");
+   Uri ResolveJobUrl(string value)
+   {
+       var uri = new Uri(apiBase, value);
+       if (uri.GetLeftPart(UriPartial.Authority) != apiBase.GetLeftPart(UriPartial.Authority)
+           || !string.IsNullOrEmpty(uri.UserInfo))
+           throw new InvalidOperationException("Job URL must use the same SDR API origin.");
+       return uri;
+   }
+   using var jobHandler = new HttpClientHandler { AllowAutoRedirect = false };
+   using var jobClient = new HttpClient(jobHandler);
+   jobClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", accessToken);
+   jobClient.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+   const string submitUrl = "https://tsti.sdr.elexon.co.uk/api/query/v1/gsp-group-consumption-and-generation/daily/download?startDate=2026-11-01&endDate=2026-11-01&limit=5";
+   using var submitResponse = await jobClient.PostAsync(submitUrl, null);
+   if (submitResponse.StatusCode != System.Net.HttpStatusCode.Accepted)
+       throw new HttpRequestException($"Expected HTTP 202, received {(int)submitResponse.StatusCode}.");
+   var submission = JsonNode.Parse(await submitResponse.Content.ReadAsStringAsync())?.AsObject()
+       ?? throw new InvalidOperationException("Missing submission response.");
+   var jobId = submission["jobId"]?.GetValue<string>();
+   var pollValue = submission["pollUrl"]?.GetValue<string>();
+   if (string.IsNullOrEmpty(jobId) || string.IsNullOrEmpty(pollValue))
+       throw new InvalidOperationException("Missing jobId or pollUrl.");
+   var pollUrl = ResolveJobUrl(pollValue);
+   Console.WriteLine($"Submitted job {jobId}");
+   ```
+
+   </TabItem>
+   </Tabs>
+
+   Expect `202 Accepted` with a response shaped like this (the identifier is illustrative):
+
+   ```json
+   {
+     "jobId": "123e4567-e89b-12d3-a456-426614174000",
+     "pollUrl": "https://tsti.sdr.elexon.co.uk/api/query/v1/gsp-group-consumption-and-generation/daily/123e4567-e89b-12d3-a456-426614174000"
+   }
+   ```
+
+   Save the returned `jobId` and `pollUrl` so you can resume checking the existing job. `202` means accepted, not completed. The examples check that returned URLs stay on the tsti origin and reject redirects so your bearer token is not sent to another host.
+
+2. #### Poll until the result is available
+
+   Send authenticated `GET` requests to `pollUrl`. A successful status request returns HTTP `200` with `jobId`, `status`, `output`, `error`, and `downloadUrl`. `output`, `error`, and `downloadUrl` can be `null`.
+
+   HTTP `200` here does **not** mean processing has completed. Stop on a populated `error`; download only when `downloadUrl` is available. The contract does not enumerate lifecycle status strings, so these examples display `status` rather than guessing values such as `Completed`.
+
+   The examples check every five seconds for up to ten minutes. Those are walkthrough choices, not a service-level guarantee. If the local wait expires, retain the job ID and resume polling later rather than resubmitting.
+
+   <Tabs syncKey="authentication-language">
+   <TabItem label="PowerShell">
+
+   ```powershell
+   $pollDeadline = [DateTimeOffset]::UtcNow.AddMinutes(10)
+   $downloadUrl = $null
+   while ([DateTimeOffset]::UtcNow -lt $pollDeadline) {
+       $job = Invoke-RestMethod -Uri $pollUrl -Headers $jobHeaders -MaximumRedirection 0
+       if ($job.jobId -ne $jobId -or -not $job.status) { throw 'Invalid job status response.' }
+       Write-Host "Job $jobId status: $($job.status)"
+       if ($null -ne $job.error) {
+           throw "Job failed: $($job.error.errorCode) $($job.error.errorMessage)"
+       }
+       if ($job.downloadUrl) {
+           $downloadUrl = Resolve-SdrJobUrl $job.downloadUrl
+           break
+       }
+       Start-Sleep -Seconds 5
+   }
+   if (-not $downloadUrl) { throw "Stopped waiting for job $jobId. Resume polling $pollUrl later." }
+   ```
+
+   </TabItem>
+   <TabItem label="Python">
+
+   ```python
+   poll_deadline = time.monotonic() + 600
+   download_url = None
+   while time.monotonic() < poll_deadline:
+       with job_opener.open(Request(poll_url, headers=job_headers), timeout=30) as status_response:
+           if status_response.status != 200:
+               raise RuntimeError(f"Status request failed: HTTP {status_response.status}.")
+           job = json.load(status_response)
+       if job.get("jobId") != job_id or not job.get("status"):
+           raise RuntimeError("Invalid job status response.")
+       print(f"Job {job_id} status: {job['status']}")
+       if job.get("error") is not None:
+           raise RuntimeError(f"Job failed: {job['error']}")
+       if job.get("downloadUrl"):
+           download_url = resolve_job_url(job["downloadUrl"])
+           break
+       time.sleep(5)
+
+   if not download_url:
+       raise RuntimeError(f"Stopped waiting for job {job_id}. Resume polling {poll_url} later.")
+   ```
+
+   </TabItem>
+   <TabItem label="TypeScript">
+
+   ```typescript
+   const pollDeadline = performance.now() + 600_000;
+   let downloadUrl: URL | undefined;
+   while (performance.now() < pollDeadline) {
+     const statusResponse = await fetch(pollUrl, { headers: jobHeaders, redirect: "error" });
+     if (statusResponse.status !== 200) {
+       throw new Error(`Status request failed (HTTP ${statusResponse.status})`);
+     }
+     const job: unknown = await statusResponse.json();
+     if (!job || typeof job !== "object" ||
+         !("jobId" in job) || job.jobId !== jobId ||
+         !("status" in job) || typeof job.status !== "string" || !job.status) {
+       throw new Error("Invalid job status response.");
+     }
+     console.log(`Job ${jobId} status: ${job.status}`);
+     if ("error" in job && job.error != null) {
+       throw new Error(`Job failed: ${JSON.stringify(job.error)}`);
+     }
+     if ("downloadUrl" in job && typeof job.downloadUrl === "string" && job.downloadUrl) {
+       downloadUrl = resolveJobUrl(job.downloadUrl);
+       break;
+     }
+     await new Promise(resolve => setTimeout(resolve, 5000));
+   }
+   if (!downloadUrl) throw new Error(`Stopped waiting for job ${jobId}. Resume polling ${pollUrl} later.`);
+   ```
+
+   </TabItem>
+   <TabItem label="C#">
+
+   ```csharp
+   var pollTimer = Stopwatch.StartNew();
+   Uri? downloadUrl = null;
+   while (pollTimer.Elapsed < TimeSpan.FromMinutes(10))
+   {
+       using var statusResponse = await jobClient.GetAsync(pollUrl);
+       if (statusResponse.StatusCode != System.Net.HttpStatusCode.OK)
+           throw new HttpRequestException($"Status request failed (HTTP {(int)statusResponse.StatusCode}).");
+       var job = JsonNode.Parse(await statusResponse.Content.ReadAsStringAsync())?.AsObject()
+           ?? throw new InvalidOperationException("Missing job status response.");
+       if (job["jobId"]?.GetValue<string>() != jobId || string.IsNullOrEmpty(job["status"]?.GetValue<string>()))
+           throw new InvalidOperationException("Invalid job status response.");
+       Console.WriteLine($"Job {jobId} status: {job["status"]}");
+       if (job["error"] is not null)
+           throw new InvalidOperationException($"Job failed: {job["error"]}");
+       var downloadValue = job["downloadUrl"]?.GetValue<string>();
+       if (!string.IsNullOrEmpty(downloadValue))
+       {
+           downloadUrl = ResolveJobUrl(downloadValue);
+           break;
+       }
+       await Task.Delay(TimeSpan.FromSeconds(5));
+   }
+   if (downloadUrl is null)
+       throw new TimeoutException($"Stopped waiting for job {jobId}. Resume polling {pollUrl} later.");
+   ```
+
+   </TabItem>
+   </Tabs>
+
+   After successful processing, `output` describes the CSV using `fileName`, `fileSizeInBytes`, and `recordCount` (each can be `null`). `downloadUrl` is a relative path, for example `/api/query/v1/gsp-group-consumption-and-generation/daily/<jobId>/download`. Resolve it against the API hostname, not against `pollUrl`; the snippets do this for you.
+
+3. #### Download the CSV
+
+   Send an authenticated `GET` to the returned download URL with `Accept: text/csv`. A successful response is HTTP `200` with a CSV body and `Content-Disposition` header, **not** a JSON `items` array. The examples stream the response to a local file instead of loading the entire export into memory.
+
+   <Tabs syncKey="authentication-language">
+   <TabItem label="PowerShell">
+
+   ```powershell
+   $csvPath = Join-Path (Get-Location) 'gsp-daily.csv'
+   if (Test-Path -LiteralPath $csvPath) { throw "File already exists: $csvPath" }
+   Invoke-WebRequest -Uri $downloadUrl -MaximumRedirection 0 `
+       -Headers @{ Authorization = "Bearer $accessToken"; Accept = 'text/csv' } -OutFile $csvPath
+   Write-Host "Saved CSV to $csvPath"
+   ```
+
+   </TabItem>
+   <TabItem label="Python">
+
+   ```python
+   import shutil
+
+   download_request = Request(download_url, headers={
+       "Authorization": f"Bearer {access_token}", "Accept": "text/csv",
+   })
+   with job_opener.open(download_request, timeout=30) as download_response:
+       if download_response.status != 200:
+           raise RuntimeError(f"Download failed: HTTP {download_response.status}.")
+       with open("gsp-daily.csv", "xb") as csv_file:
+           shutil.copyfileobj(download_response, csv_file)
+   print("Saved CSV to gsp-daily.csv")
+   ```
+
+   </TabItem>
+   <TabItem label="TypeScript">
+
+   ```typescript
+   const downloadResponse = await fetch(downloadUrl, {
+     headers: { Authorization: `Bearer ${accessToken}`, Accept: "text/csv" },
+     redirect: "error",
+   });
+   if (downloadResponse.status !== 200 || !downloadResponse.body) {
+     throw new Error(`Download failed (HTTP ${downloadResponse.status})`);
+   }
+   await pipeline(downloadResponse.body, createWriteStream("gsp-daily.csv", { flags: "wx" }));
+   console.log("Saved CSV to gsp-daily.csv");
+   ```
+
+   </TabItem>
+   <TabItem label="C#">
+
+   ```csharp
+   using var downloadRequest = new HttpRequestMessage(HttpMethod.Get, downloadUrl);
+   downloadRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/csv"));
+   using var downloadResponse = await jobClient.SendAsync(downloadRequest, HttpCompletionOption.ResponseHeadersRead);
+   if (downloadResponse.StatusCode != System.Net.HttpStatusCode.OK)
+       throw new HttpRequestException($"Download failed (HTTP {(int)downloadResponse.StatusCode}).");
+   await using (var csvFile = new FileStream("gsp-daily.csv", FileMode.CreateNew, FileAccess.Write))
+   {
+       await downloadResponse.Content.CopyToAsync(csvFile);
+   }
+   Console.WriteLine("Saved CSV to gsp-daily.csv");
+   ```
+
+   </TabItem>
+   </Tabs>
+
+   Open the saved file with a CSV-aware tool and compare its rows with `output.recordCount` when available. Do not treat suppressed or missing data as zero. If a download is interrupted, the local file may be incomplete; discard that partial file before downloading the same job again.
+
+</Steps>
+
+## Troubleshooting and production clients
+
+| Problem | What to do |
+| --- | --- |
+| `400` on submission | Check dates, filters, and limits against the operation's [API reference](../../reference/query/v1/operations/ds21_submitdailygspgroupconsumptionjob/). Filters belong in the query string, not a JSON body. |
+| `401` or `403` | Check token expiry, environment, `SDR.Level2`, and MFA. See [Authentication](../authentication/#troubleshoot-authorization) and [Token expiry and refresh](../token-refresh/). |
+| Status response contains `error` | Stop polling and inspect `errorCode`, `errorMessage`, and `failedStep`. A successful HTTP status does not mean the job succeeded. Correct the cause before deciding whether to submit another job. |
+| `404` on status or download | Check the environment, dataset route, and job ID. Do not substitute another dataset's status or download route. |
+| `409` on download | The job is not in a state that permits download. Check its status again rather than treating the response as a CSV. |
+| Polling deadline reached | Keep `jobId` and `pollUrl` and resume polling. The examples' ten-minute limit is local, not a job cancellation request. |
+| Submission timed out | Do not blindly repeat the `POST`. If you received the job ID, check that job; otherwise investigate the ambiguous submission before creating a duplicate. |
+| CSV file already exists | Choose another local filename, or inspect and deliberately remove the old or partial file before retrying the download. |
+
+These snippets stop on HTTP errors instead of automatically retrying. In production, respect `Retry-After` when supplied and use bounded backoff for safe-to-repeat requests. See [Operating your client](../operating-your-client/). Refresh expiring access tokens before subsequent status or download calls; you do not need to resubmit the job just because a token expired.
