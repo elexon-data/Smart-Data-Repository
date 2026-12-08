@@ -273,7 +273,7 @@ The shared tsti client registration has been verified to issue refresh tokens an
 
 ## Production handling and troubleshooting
 
-Prefer Microsoft Authentication Library (MSAL) over implementing this lifecycle manually. Use its token cache and silent token acquisition first, then prompt for interactive sign-in when required. For device-code sign-in, MSAL uses `AcquireTokenWithDeviceCode` in .NET and `acquireTokenByDeviceCode` in MSAL Node; scope handling and cache persistence depend on the library.
+Prefer [Microsoft Authentication Library (MSAL)](https://learn.microsoft.com/en-us/entra/identity-platform/msal-overview) over implementing this lifecycle manually. Use its token cache and silent token acquisition first, then prompt for interactive sign-in when required. For device-code sign-in, MSAL uses `AcquireTokenWithDeviceCode` in .NET and `acquireTokenByDeviceCode` in MSAL Node; scope handling and cache persistence depend on the library.
 
 Treat refresh tokens as sensitive credentials. Keep them out of source code, logs, URLs, screenshots, and support reports. If persistence is necessary, use your identity library's supported secure cache configuration and restrict access. Replace stored refresh tokens safely when a new one is issued. Do not send refresh tokens to the SDR API or ask users for their passwords.
 

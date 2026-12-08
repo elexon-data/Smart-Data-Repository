@@ -26,7 +26,7 @@ You can browse the public Catalog without signing in, but we recommend sending a
 
 ## Obtain an SDR API access token
 
-Use **Device Authorization** (device code flow) for a command-line or input-constrained client when enabled for your registration. This is a delegated flow: the user signs in and the application uses the resulting access token on their behalf. It needs a client ID, but **not a client secret**. If your application can receive a browser redirect, use **Authorization Code with PKCE** instead. Prefer a maintained identity library such as Microsoft Authentication Library (MSAL) in your application. Do not use client credentials to represent a person or embed a client secret in a public client. The documentation does not establish support for unattended client-credentials access; confirm that separately with your onboarding contact.
+Use **Device Authorization** (device code flow) for a command-line or input-constrained client when enabled for your registration. This is a delegated flow: the user signs in and the application uses the resulting access token on their behalf. It needs a client ID, but **not a client secret**. If your application can receive a browser redirect, use **Authorization Code with PKCE** instead. Prefer a maintained identity library such as [Microsoft Authentication Library (MSAL)](https://learn.microsoft.com/en-us/entra/identity-platform/msal-overview) in your application. Do not use client credentials to represent a person or embed a client secret in a public client. The documentation does not establish support for unattended client-credentials access; confirm that separately with your onboarding contact.
 
 ### Device code example
 
